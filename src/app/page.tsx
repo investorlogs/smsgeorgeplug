@@ -79,7 +79,7 @@ export default function Home() {
 						<div className="px-2">
 							<p className="text-lg font-bold text-white sm:text-2xl">Live</p>
 							<p className="mt-1 text-xs text-zinc-500 sm:text-sm">
-								SMS polling
+								OTP delivery
 							</p>
 						</div>
 						<div className="px-2">
