@@ -278,7 +278,7 @@ export default function DashboardPage() {
 							</span>
 							{priceSource && (
 								<span className="text-xs font-medium text-zinc-500">
-									{priceSource === "live" ? "Live 5sim price" : "Development sandbox"}
+									{priceSource === "live" ? "Live instant price" : "GeorgePlug estimate"}
 								</span>
 							)}
 						</div>

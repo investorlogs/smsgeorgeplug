@@ -108,7 +108,7 @@ export default function AdminPage() {
   const cards = overview
     ? [
         { label: "Total realized profit", value: formatNaira(overview.totalProfitKobo), accent: "text-emerald-400" },
-        { label: "Vendor cost spent", value: formatNaira(overview.totalVendorCostKobo), accent: "text-sky-400" },
+        { label: "Service costs", value: formatNaira(overview.totalVendorCostKobo), accent: "text-sky-400" },
         { label: "Customer deposits", value: formatNaira(overview.totalCustomerDepositsKobo), accent: "text-violet-400" },
       ]
     : [];
@@ -198,7 +198,7 @@ export default function AdminPage() {
                   <th className="px-5 py-3 font-medium">Order ID</th>
                   <th className="px-5 py-3 font-medium">Buyer</th>
                   <th className="px-5 py-3 font-medium">Service</th>
-                  <th className="px-5 py-3 font-medium">Vendor cost</th>
+                  <th className="px-5 py-3 font-medium">Service cost</th>
                   <th className="px-5 py-3 font-medium">Profit</th>
                   <th className="px-5 py-3 font-medium">Charged</th>
                   <th className="px-5 py-3 font-medium">Status</th>

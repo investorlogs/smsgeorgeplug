@@ -37,7 +37,7 @@ export async function POST(request: Request) {
     pricing = await getLivePrice(country, service);
   } catch (error) {
     console.error("Vendor price lookup failed", error);
-    return NextResponse.json({ error: "Unable to get a live vendor price" }, { status: 502 });
+    return NextResponse.json({ error: "Unable to get the current price. Please try again." }, { status: 502 });
   }
 
   const debitReference = `GP-DEBIT-${Date.now()}-${crypto.randomBytes(8).toString("hex")}`;
@@ -142,7 +142,7 @@ export async function POST(request: Request) {
     });
 
     return NextResponse.json(
-      { error: "Vendor purchase failed or is out of stock. The amount was refunded." },
+      { error: "Number activation failed or is unavailable. The amount was refunded." },
       { status: 502 },
     );
   }

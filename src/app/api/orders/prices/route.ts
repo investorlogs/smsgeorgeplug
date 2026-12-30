@@ -48,9 +48,9 @@ export async function GET(request: Request) {
     });
 
     if (status === 503) {
-      return NextResponse.json({ error: "5sim is rate-limited. Please try again shortly." }, { status: 503 });
+      return NextResponse.json({ error: "Live pricing is temporarily unavailable. Please try again shortly." }, { status: 503 });
     }
 
-    return NextResponse.json({ error: "5sim live pricing is unavailable right now." }, { status: 502 });
+    return NextResponse.json({ error: "Live pricing is unavailable right now. Please try again shortly." }, { status: 502 });
   }
 }
