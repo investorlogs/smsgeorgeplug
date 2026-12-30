@@ -48,7 +48,7 @@ export async function proxy(request: NextRequest) {
       return NextResponse.redirect(loginUrl);
     }
 
-    if (session.role !== "ADMIN") {
+    if (session.role !== "ADMIN" || session.email !== process.env.ADMIN_EMAIL) {
       if (isApi) {
         return NextResponse.json({ error: "Forbidden" }, { status: 403 });
       }

@@ -5,6 +5,10 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 
 export async function creditCompletedDeposit(reference: string, amountKobo: number, expectedUserId?: string) {
+  if (!Number.isSafeInteger(amountKobo) || amountKobo <= 0) {
+    return { ok: false as const, reason: "amount_mismatch" as const };
+  }
+
   return prisma.$transaction(async (tx: Prisma.TransactionClient) => {
     const transaction = await tx.walletTransaction.findUnique({
       where: { reference },
@@ -18,18 +22,30 @@ export async function creditCompletedDeposit(reference: string, amountKobo: numb
       return { ok: false as const, reason: "forbidden" as const };
     }
 
-    if (transaction.status === "COMPLETED") {
-      return { ok: true as const, alreadyCompleted: true as const };
-    }
-
-    if (transaction.amountKobo !== amountKobo) {
+    if (transaction.type !== "DEPOSIT" || transaction.amountKobo !== amountKobo) {
       return { ok: false as const, reason: "amount_mismatch" as const };
     }
 
-    await tx.walletTransaction.update({
-      where: { id: transaction.id },
+    const transition = await tx.walletTransaction.updateMany({
+      where: {
+        id: transaction.id,
+        type: "DEPOSIT",
+        status: "PENDING",
+        amountKobo,
+      },
       data: { status: "COMPLETED" },
     });
+
+    if (transition.count !== 1) {
+      const current = await tx.walletTransaction.findUnique({
+        where: { id: transaction.id },
+        select: { status: true },
+      });
+      if (current?.status === "COMPLETED") {
+        return { ok: true as const, alreadyCompleted: true as const };
+      }
+      return { ok: false as const, reason: "invalid_state" as const };
+    }
 
     await tx.user.update({
       where: { id: transaction.userId },

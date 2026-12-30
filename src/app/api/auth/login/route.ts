@@ -40,6 +40,7 @@ export async function POST(request: Request) {
 
     const token = await createSessionToken({
       sub: user.id,
+      email: user.email,
       role: user.role,
       name: user.name,
     });

@@ -1,8 +1,13 @@
 import { NextResponse } from "next/server";
 
+import { getCurrentSession } from "@/lib/session";
 import { getServicesCatalog } from "@/lib/vendor/catalog";
 
 export async function GET(request: Request) {
+  if (!(await getCurrentSession())) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
   const country = new URL(request.url).searchParams.get("country")?.trim();
   if (!country) {
     return NextResponse.json({ error: "Country is required" }, { status: 400 });
@@ -14,7 +19,7 @@ export async function GET(request: Request) {
       { services },
       {
         headers: {
-          "Cache-Control": "public, max-age=60, s-maxage=300, stale-while-revalidate=300",
+          "Cache-Control": "private, max-age=60",
         },
       },
     );

@@ -5,6 +5,7 @@ export const SESSION_DURATION_SECONDS = 60 * 60 * 24 * 7;
 
 export type SessionPayload = {
   sub: string;
+  email: string;
   role: "USER" | "ADMIN";
   name: string;
 };
@@ -18,7 +19,7 @@ function getSecret(): Uint8Array {
 }
 
 export async function createSessionToken(payload: SessionPayload): Promise<string> {
-  return new SignJWT({ role: payload.role, name: payload.name })
+  return new SignJWT({ email: payload.email, role: payload.role, name: payload.name })
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(payload.sub)
     .setIssuedAt()
@@ -34,6 +35,7 @@ export async function verifySessionToken(token: string): Promise<SessionPayload 
 
     if (
       typeof payload.sub !== "string" ||
+      typeof payload.email !== "string" ||
       (payload.role !== "USER" && payload.role !== "ADMIN") ||
       typeof payload.name !== "string"
     ) {
@@ -42,6 +44,7 @@ export async function verifySessionToken(token: string): Promise<SessionPayload 
 
     return {
       sub: payload.sub,
+      email: payload.email,
       role: payload.role,
       name: payload.name,
     };

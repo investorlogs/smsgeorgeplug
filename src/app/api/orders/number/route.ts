@@ -40,25 +40,36 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Unable to get the current price. Please try again." }, { status: 502 });
   }
 
+  if (!Number.isSafeInteger(pricing.totalChargedKobo) || pricing.totalChargedKobo <= 0) {
+    console.error("Order price is not a valid positive Kobo amount", {
+      country,
+      service,
+      totalChargedKobo: pricing.totalChargedKobo,
+    });
+    return NextResponse.json({ error: "Unable to get the current price. Please try again." }, { status: 502 });
+  }
+
   const debitReference = `GP-DEBIT-${Date.now()}-${crypto.randomBytes(8).toString("hex")}`;
   let debitResult;
 
   try {
     debitResult = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
-      const user = await tx.user.findUnique({
-        where: { id: session.sub },
-        select: { walletBalanceKobo: true },
-      });
-
-      if (!user) return { ok: false as const, reason: "unauthorized" as const };
-      if (user.walletBalanceKobo < pricing.totalChargedKobo) {
-        return { ok: false as const, reason: "insufficient" as const };
-      }
-
-      await tx.user.update({
-        where: { id: session.sub },
+      const debit = await tx.user.updateMany({
+        where: {
+          id: session.sub,
+          walletBalanceKobo: { gte: pricing.totalChargedKobo },
+        },
         data: { walletBalanceKobo: { decrement: pricing.totalChargedKobo } },
       });
+
+      if (debit.count !== 1) {
+        const user = await tx.user.findUnique({
+          where: { id: session.sub },
+          select: { id: true },
+        });
+        if (!user) return { ok: false as const, reason: "unauthorized" as const };
+        return { ok: false as const, reason: "insufficient" as const };
+      }
 
       await tx.walletTransaction.create({
         data: {
@@ -124,22 +135,37 @@ export async function POST(request: Request) {
 
     const refundReference = `GP-REFUND-${Date.now()}-${crypto.randomBytes(8).toString("hex")}`;
 
-    await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
-      await tx.user.update({
-        where: { id: session.sub },
-        data: { walletBalanceKobo: { increment: pricing.totalChargedKobo } },
+    try {
+      await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+        await tx.user.update({
+          where: { id: session.sub },
+          data: { walletBalanceKobo: { increment: pricing.totalChargedKobo } },
+        });
+
+        await tx.walletTransaction.create({
+          data: {
+            userId: session.sub,
+            type: "REFUND",
+            amountKobo: pricing.totalChargedKobo,
+            reference: refundReference,
+            status: "COMPLETED",
+          },
+        });
+      });
+    } catch (refundError) {
+      console.error("Order refund transaction failed", {
+        userId: session.sub,
+        debitReference,
+        refundReference,
+        amountKobo: pricing.totalChargedKobo,
+        error: refundError,
       });
 
-      await tx.walletTransaction.create({
-        data: {
-          userId: session.sub,
-          type: "REFUND",
-          amountKobo: pricing.totalChargedKobo,
-          reference: refundReference,
-          status: "COMPLETED",
-        },
-      });
-    });
+      return NextResponse.json(
+        { error: "Number activation failed. If your balance was not restored, contact support." },
+        { status: 500 },
+      );
+    }
 
     return NextResponse.json(
       { error: "Number activation failed or is unavailable. The amount was refunded." },

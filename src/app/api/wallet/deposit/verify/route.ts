@@ -24,15 +24,29 @@ export async function POST(request: Request) {
     return NextResponse.json({ completed: false }, { status: 200 });
   }
 
-  const result = await creditCompletedDeposit(event.reference, event.amountKobo, session.sub);
+  let result;
+  try {
+    result = await creditCompletedDeposit(event.reference, event.amountKobo, session.sub);
+  } catch (error) {
+    console.error("[wallet/deposit/verify] Failed to verify deposit", error);
+    return NextResponse.json({ error: "Unable to verify payment" }, { status: 500 });
+  }
   if (!result.ok) {
-    const status = result.reason === "forbidden" ? 403 : result.reason === "amount_mismatch" ? 400 : 404;
+    const status = result.reason === "forbidden"
+      ? 403
+      : result.reason === "amount_mismatch"
+        ? 400
+        : result.reason === "invalid_state"
+          ? 409
+          : 404;
     const error =
       result.reason === "forbidden"
         ? "Forbidden"
         : result.reason === "amount_mismatch"
-        ? "Payment amount mismatch"
-        : "Payment transaction not found";
+          ? "Payment amount mismatch"
+          : result.reason === "invalid_state"
+            ? "Payment transaction is not payable"
+            : "Payment transaction not found";
     return NextResponse.json({ error }, { status });
   }
 

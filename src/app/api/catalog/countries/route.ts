@@ -1,15 +1,20 @@
 import { NextResponse } from "next/server";
 
+import { getCurrentSession } from "@/lib/session";
 import { getCountriesCatalog } from "@/lib/vendor/catalog";
 
 export async function GET() {
+  if (!(await getCurrentSession())) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
   try {
     const countries = await getCountriesCatalog();
     return NextResponse.json(
       { countries },
       {
         headers: {
-          "Cache-Control": "public, max-age=60, s-maxage=3600, stale-while-revalidate=3600",
+          "Cache-Control": "private, max-age=60",
         },
       },
     );

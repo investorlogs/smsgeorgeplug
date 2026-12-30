@@ -93,7 +93,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Unable to secure your password. Please try again." }, { status: 500 });
     }
 
-    const role = process.env.ADMIN_EMAIL?.trim().toLowerCase() === email ? "ADMIN" : "USER";
+    const role = process.env.ADMIN_EMAIL === email ? "ADMIN" : "USER";
 
     let user;
     try {
@@ -135,6 +135,7 @@ export async function POST(request: Request) {
     try {
       token = await createSessionToken({
         sub: user.id,
+        email: user.email,
         role: user.role,
         name: user.name,
       });
