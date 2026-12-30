@@ -1,0 +1,95 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  USER
+  ADMIN
+}
+
+enum WalletTransactionType {
+  DEPOSIT
+  ORDER_DEBIT
+  REFUND
+}
+
+enum WalletTransactionStatus {
+  PENDING
+  COMPLETED
+  FAILED
+}
+
+enum NumberOrderStatus {
+  PENDING_CODE
+  COMPLETED
+  CANCELLED
+  EXPIRED
+}
+
+model User {
+  id               String             @id @default(cuid())
+  name             String
+  email            String             @unique
+  passwordHash     String
+  role             Role               @default(USER)
+  walletBalanceKobo Int               @default(0)
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+  walletTransactions WalletTransaction[]
+  numberOrders     NumberOrder[]
+}
+
+model PlatformSettings {
+  id               String   @id @default(cuid())
+  usdToNgnRate     Int
+  profitMarkupKobo Int      @default(100000)
+  updatedAt        DateTime @updatedAt
+}
+
+model WalletTransaction {
+  id        String                  @id @default(cuid())
+  userId    String
+  type      WalletTransactionType
+  amountKobo Int
+  reference String                  @unique
+  status    WalletTransactionStatus @default(PENDING)
+  createdAt DateTime                @default(now())
+  user      User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model NumberOrder {
+  id                 String            @id @default(cuid())
+  userId             String
+  country            String
+  service            String
+  phoneNumber        String
+  providerOrderId    String
+  code               String?
+  vendorCostUsd      Float
+  vendorCostNgnKobo  Int
+  profitKobo         Int
+  totalChargedKobo   Int
+  status             NumberOrderStatus @default(PENDING_CODE)
+  createdAt          DateTime          @default(now())
+  user               User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  adminProfitLedger  AdminProfitLedger?
+
+  @@index([userId])
+  @@index([providerOrderId])
+}
+
+model AdminProfitLedger {
+  id                String      @id @default(cuid())
+  orderId           String      @unique
+  vendorCostNgnKobo Int
+  profitEarnedKobo  Int
+  createdAt         DateTime    @default(now())
+  order             NumberOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+}
