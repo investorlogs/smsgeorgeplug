@@ -12,7 +12,13 @@ const loginSchema = z.object({
 
 export async function POST(request: Request) {
   try {
-    const body = await request.json();
+    let body: unknown;
+    try {
+      body = await request.json();
+    } catch {
+      return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
+    }
+
     const parsed = loginSchema.safeParse(body);
 
     if (!parsed.success) {
@@ -56,7 +62,7 @@ export async function POST(request: Request) {
 
     response.cookies.set(SESSION_COOKIE, token, {
       httpOnly: true,
-      secure: true,
+      secure: process.env.NODE_ENV === "production",
       sameSite: "lax",
       path: "/",
       maxAge: SESSION_DURATION_SECONDS,
@@ -64,7 +70,32 @@ export async function POST(request: Request) {
 
     return response;
   } catch (error) {
-    console.error("Login failed", error);
-    return NextResponse.json({ error: "Unable to log in" }, { status: 500 });
+    const details = error instanceof Error
+      ? {
+          name: error.name,
+          message: error.message,
+          stack: error.stack,
+          code: (error as Error & { code?: string }).code,
+        }
+      : { error: String(error) };
+    console.error("[auth/login] Sign-in failed", details);
+
+    const failure = error && typeof error === "object"
+      ? error as { code?: string; name?: string; message?: string }
+      : {};
+    const configurationFailure =
+      (!process.env.NEXTAUTH_SECRET && !process.env.AUTH_SECRET) ||
+      failure.name?.startsWith("PrismaClient") === true ||
+      failure.code?.startsWith("P") === true ||
+      /NEXTAUTH_SECRET|AUTH_SECRET|DATABASE_URL/i.test(failure.message ?? "");
+
+    return NextResponse.json(
+      {
+        error: configurationFailure
+          ? "Server configuration error. Please contact support."
+          : "Unable to sign in right now. Please try again.",
+      },
+      { status: 500 },
+    );
   }
 }

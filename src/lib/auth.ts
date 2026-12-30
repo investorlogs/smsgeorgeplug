@@ -11,9 +11,9 @@ export type SessionPayload = {
 };
 
 function getSecret(): Uint8Array {
-  const secret = process.env.NEXTAUTH_SECRET;
+  const secret = process.env.NEXTAUTH_SECRET ?? process.env.AUTH_SECRET;
   if (!secret) {
-    throw new Error("NEXTAUTH_SECRET is not configured");
+    throw new Error("NEXTAUTH_SECRET or AUTH_SECRET is not configured");
   }
   return new TextEncoder().encode(secret);
 }

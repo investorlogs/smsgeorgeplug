@@ -1,9 +1,11 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Geist, Geist_Mono } from "next/font/google";
+import { Suspense } from "react";
 
 import { LogoutButton } from "@/components/LogoutButton";
 import { TelegramSupportButton } from "@/components/TelegramSupportButton";
+import { getCurrentSession } from "@/lib/session";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -37,13 +39,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
               George<span className="text-emerald-400">Plug</span>
             </Link>
             <div className="flex items-center gap-2 sm:gap-3">
-              <Link
-                href="/dashboard"
-                className="hidden text-sm font-medium text-zinc-300 hover:text-white sm:block"
-              >
-                Dashboard
-              </Link>
-              <LogoutButton />
+              <Suspense fallback={<div aria-hidden="true" className="h-9 w-28" />}>
+                <HeaderActions />
+              </Suspense>
             </div>
           </nav>
         </header>
@@ -51,5 +49,37 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <TelegramSupportButton />
       </body>
     </html>
+  );
+}
+
+async function HeaderActions() {
+  const session = await getCurrentSession();
+
+  if (session) {
+    return (
+      <>
+        <Link
+          href="/dashboard"
+          className="hidden text-sm font-medium text-zinc-300 hover:text-white sm:block"
+        >
+          Dashboard
+        </Link>
+        <LogoutButton />
+      </>
+    );
+  }
+
+  return (
+    <>
+      <Link href="/login" className="text-sm font-medium text-zinc-300 hover:text-white">
+        Login
+      </Link>
+      <Link
+        href="/signup"
+        className="rounded-lg bg-emerald-500 px-3 py-2 text-sm font-semibold text-zinc-950 transition hover:bg-emerald-400"
+      >
+        Get Started
+      </Link>
+    </>
   );
 }

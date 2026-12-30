@@ -150,7 +150,7 @@ export async function POST(request: Request) {
     const response = NextResponse.json({ user }, { status: 201 });
     response.cookies.set(SESSION_COOKIE, token, {
       httpOnly: true,
-      secure: true,
+      secure: process.env.NODE_ENV === "production",
       sameSite: "lax",
       path: "/",
       maxAge: SESSION_DURATION_SECONDS,
