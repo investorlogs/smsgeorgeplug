@@ -3,6 +3,7 @@ import Link from "next/link";
 import { Geist, Geist_Mono } from "next/font/google";
 
 import { LogoutButton } from "@/components/LogoutButton";
+import { TelegramSupportButton } from "@/components/TelegramSupportButton";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -26,7 +27,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       lang="en"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full bg-zinc-950 text-zinc-100">
+      <body className="min-h-full bg-zinc-950 pb-24 text-zinc-100">
         <header className="border-b border-zinc-800 bg-zinc-950/95">
           <nav className="mx-auto flex h-[72px] max-w-6xl items-center justify-between px-4 sm:px-6">
             <Link
@@ -47,6 +48,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           </nav>
         </header>
         {children}
+        <TelegramSupportButton />
       </body>
     </html>
   );
