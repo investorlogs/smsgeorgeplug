@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { syncPendingOrdersForUser } from "@/lib/orders";
 import { prisma } from "@/lib/prisma";
 import { getCurrentSession } from "@/lib/session";
 
@@ -9,6 +10,9 @@ export async function GET() {
     if (!session) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
+
+    // Refund orders whose code never arrived, even if the customer left the page.
+    await syncPendingOrdersForUser(session.sub, new Date(Date.now() - 10 * 60 * 1000));
 
     const user = await prisma.user.findUnique({
       where: { id: session.sub },

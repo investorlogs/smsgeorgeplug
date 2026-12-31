@@ -67,9 +67,15 @@ export async function POST(request: Request) {
 
     const { name, email, password } = parsed.data;
 
+    // The admin account is created with `npm run admin:create`, never by public
+    // signup, because signup does not prove ownership of the email address.
+    if (email === process.env.ADMIN_EMAIL?.trim().toLowerCase()) {
+      return NextResponse.json({ error: "An account with this email already exists" }, { status: 409 });
+    }
+
     let existingUser;
     try {
-      existingUser = await prisma.user.findUnique({ where: { email } });
+      existingUser = await prisma.user.findUnique({ where: { email }, select: { id: true } });
     } catch (error) {
       logSignupError(error);
       if (isDatabaseConnectionError(error)) {
@@ -93,18 +99,15 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Unable to secure your password. Please try again." }, { status: 500 });
     }
 
-    const role = process.env.ADMIN_EMAIL === email ? "ADMIN" : "USER";
-
     let user;
     try {
       user = await prisma.user.create({
-        data: { name, email, passwordHash, role },
+        data: { name, email, passwordHash, role: "USER" },
         select: {
           id: true,
           name: true,
           email: true,
           role: true,
-          walletBalanceKobo: true,
           createdAt: true,
         },
       });
@@ -137,7 +140,7 @@ export async function POST(request: Request) {
         sub: user.id,
         email: user.email,
         role: user.role,
-        name: user.name,
+        name: user.name ?? name,
       });
     } catch (error) {
       logSignupError(error);

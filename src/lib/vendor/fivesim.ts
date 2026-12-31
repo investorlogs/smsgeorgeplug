@@ -2,7 +2,7 @@ import "server-only";
 
 import { calculateSellingPrice } from "@/lib/pricing";
 import { prisma } from "@/lib/prisma";
-import { getCatalogServicePriceUsd } from "@/lib/vendor/catalog";
+import { canUseSampleData, getHighestInStockCostUsd } from "@/lib/vendor/catalog";
 
 const BASE_URL = "https://5sim.net/v1";
 
@@ -78,6 +78,7 @@ async function fiveSimFetch(path: string, init?: RequestInit): Promise<Response>
       ...(init?.headers ?? {}),
     },
     cache: "no-store",
+    signal: AbortSignal.timeout(20_000),
   });
 }
 
@@ -87,54 +88,6 @@ function normalizeSlug(value: string): string {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "");
-}
-
-function findLowestCost(payload: unknown, country: string, service: string): number | null {
-  const costs: number[] = [];
-
-  function visit(value: unknown, depth = 0): void {
-    if (depth > 8 || value === null || value === undefined) return;
-
-    if (Array.isArray(value)) {
-      value.forEach((item) => visit(item, depth + 1));
-      return;
-    }
-
-    if (typeof value !== "object") return;
-    const record = value as Record<string, unknown>;
-
-    const countValue = record.count ?? record.available ?? record.quantity;
-    const count = typeof countValue === "number" ? countValue : typeof countValue === "string" ? Number(countValue) : undefined;
-    if (count !== undefined && Number.isFinite(count) && count <= 0) return;
-
-    for (const key of ["cost", "price", "cost_usd", "value"] as const) {
-      const rawCost = record[key];
-      const cost = typeof rawCost === "number" ? rawCost : typeof rawCost === "string" ? Number(rawCost) : NaN;
-      if (Number.isFinite(cost) && cost > 0) {
-        costs.push(cost);
-        return;
-      }
-    }
-
-    Object.entries(record).forEach(([, child]) => visit(child, depth + 1));
-  }
-
-  if (typeof payload === "object" && payload !== null) {
-    const root = payload as Record<string, unknown>;
-    const countryData = root[country] as unknown;
-
-    if (countryData && typeof countryData === "object") {
-      const countryRecord = countryData as Record<string, unknown>;
-      visit(countryRecord[service]);
-      if (costs.length === 0) visit(countryRecord);
-    } else {
-      visit(payload);
-    }
-  } else {
-    visit(payload);
-  }
-
-  return costs.length > 0 ? Math.min(...costs) : null;
 }
 
 function sandboxUsdPrice(country: string, service: string): number {
@@ -162,89 +115,26 @@ export async function getLivePrice(countryInput: string, serviceInput: string): 
 
   const settings = await getPricingSettings();
 
-  const catalogPrice = await getCatalogServicePriceUsd(country, service);
-  if (catalogPrice) {
-    const pricing = calculateSellingPrice(
-      catalogPrice.priceUsd,
-      settings.usdToNgnRate,
-      settings.profitMarkupKobo,
-    );
-    return {
-      vendorCostUsd: catalogPrice.priceUsd,
-      ...pricing,
-      source: catalogPrice.source,
-    };
+  let vendorCostUsd: number | null = null;
+  let source: FiveSimLivePrice["source"] = "live";
+
+  try {
+    vendorCostUsd = await getHighestInStockCostUsd(country, service);
+  } catch (error) {
+    if (!canUseSampleData()) throw error;
+    vendorCostUsd = sandboxUsdPrice(country, service);
+    source = "sandbox";
   }
 
-  const apiKey = getApiKey();
-
-  if (!apiKey) {
-    if (process.env.NODE_ENV !== "development") {
-      throw new Error("FIVESIM_API_KEY is not configured");
-    }
-
-    const vendorUsd = sandboxUsdPrice(country, service);
-    const pricing = calculateSellingPrice(vendorUsd, settings.usdToNgnRate, settings.profitMarkupKobo);
-    return { vendorCostUsd: vendorUsd, ...pricing, source: "sandbox" };
+  if (vendorCostUsd === null) {
+    throw Object.assign(new Error("5sim has no stock for this service"), { status: 502 });
   }
 
-  const attempts = [
-    `/guest/prices`,
-    `/guest/prices/${encodeURIComponent(country)}/${encodeURIComponent(service)}`,
-  ];
-
-  let lastStatus = 502;
-
-  for (const path of attempts) {
-    try {
-      const response = await fiveSimFetch(path);
-      if (!response.ok) {
-        lastStatus = response.status;
-        console.error("[5sim] Price endpoint rejected request", {
-          path,
-          country,
-          service,
-          status: response.status,
-          statusText: response.statusText,
-        });
-        continue;
-      }
-
-      const payload = await response.json() as unknown;
-      const vendorUsd = findLowestCost(payload, country, service);
-
-      if (vendorUsd !== null) {
-        const pricing = calculateSellingPrice(vendorUsd, settings.usdToNgnRate, settings.profitMarkupKobo);
-        return { vendorCostUsd: vendorUsd, ...pricing, source: "live" };
-      }
-
-      console.error("[5sim] Price payload contained no in-stock usable price", {
-        country,
-        service,
-        path,
-      });
-    } catch (error) {
-      lastStatus = 502;
-      console.error("[5sim] Price request failed", {
-        country,
-        service,
-        path,
-        name: error instanceof Error ? error.name : undefined,
-        code: (error as { code?: string })?.code,
-        message: error instanceof Error ? error.message : String(error),
-      });
-    }
-  }
-
-  if (process.env.NODE_ENV === "development") {
-    const vendorUsd = sandboxUsdPrice(country, service);
-    const pricing = calculateSellingPrice(vendorUsd, settings.usdToNgnRate, settings.profitMarkupKobo);
-    return { vendorCostUsd: vendorUsd, ...pricing, source: "sandbox" };
-  }
-
-  const error = new Error(`5sim live price unavailable (HTTP ${lastStatus})`) as Error & { status?: number };
-  error.status = lastStatus === 429 ? 503 : 502;
-  throw error;
+  return {
+    vendorCostUsd,
+    ...calculateSellingPrice(vendorCostUsd, settings.usdToNgnRate, settings.profitMarkupKobo),
+    source,
+  };
 }
 
 export async function purchaseFiveSimNumber(countryInput: string, serviceInput: string): Promise<FiveSimPurchase> {

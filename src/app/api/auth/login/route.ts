@@ -10,6 +10,26 @@ const loginSchema = z.object({
   password: z.string().min(1, "Password is required"),
 });
 
+function redactLoginError(value: string): string {
+  let redacted = value.replace(/\bpostgres(?:ql)?:\/\/[^@\s]+@/gi, "postgresql://[REDACTED]@");
+  redacted = redacted.replace(/\b(password|secret|token|api[_-]?key)\s*[=:]\s*[^,\s]+/gi, "$1=[REDACTED]");
+
+  for (const secret of [
+    process.env.DATABASE_URL,
+    process.env.NEXTAUTH_SECRET,
+    process.env.AUTH_SECRET,
+    process.env.FIVESIM_API_KEY,
+    process.env.FLUTTERWAVE_SECRET_KEY,
+    process.env.FLUTTERWAVE_SECRET_HASH,
+    process.env.RESEND_API_KEY,
+    process.env.VERCEL_OIDC_TOKEN,
+  ]) {
+    if (secret) redacted = redacted.replaceAll(secret, "[REDACTED]");
+  }
+
+  return redacted;
+}
+
 export async function POST(request: Request) {
   try {
     let body: unknown;
@@ -40,7 +60,7 @@ export async function POST(request: Request) {
       },
     });
 
-    if (!user || !(await bcrypt.compare(password, user.passwordHash))) {
+    if (!user || !user.passwordHash || !(await bcrypt.compare(password, user.passwordHash))) {
       return NextResponse.json({ error: "Invalid email or password" }, { status: 401 });
     }
 
@@ -48,7 +68,7 @@ export async function POST(request: Request) {
       sub: user.id,
       email: user.email,
       role: user.role,
-      name: user.name,
+      name: user.name ?? user.email,
     });
 
     const response = NextResponse.json({
@@ -70,21 +90,24 @@ export async function POST(request: Request) {
 
     return response;
   } catch (error) {
-    const details = error instanceof Error
-      ? {
-          name: error.name,
-          message: error.message,
-          stack: error.stack,
-          code: (error as Error & { code?: string }).code,
-        }
-      : { error: String(error) };
-    console.error("[auth/login] Sign-in failed", details);
-
     const failure = error && typeof error === "object"
-      ? error as { code?: string; name?: string; message?: string }
+      ? error as { code?: string; name?: string; message?: string; stack?: string }
       : {};
+    const errorDetails = {
+      name: failure.name ?? "UnknownError",
+      message: redactLoginError(failure.message ?? String(error)),
+      code: failure.code,
+      stack: failure.stack ? redactLoginError(failure.stack) : undefined,
+      environment: {
+        hasDatabaseUrl: Boolean(process.env.DATABASE_URL),
+        hasNextAuthSecret: Boolean(process.env.NEXTAUTH_SECRET?.trim()),
+        hasAuthSecret: Boolean(process.env.AUTH_SECRET?.trim()),
+      },
+    };
+    console.error("LOGIN_SERVER_ERROR:", errorDetails);
+
     const configurationFailure =
-      (!process.env.NEXTAUTH_SECRET && !process.env.AUTH_SECRET) ||
+      (!process.env.NEXTAUTH_SECRET?.trim() && !process.env.AUTH_SECRET?.trim()) ||
       failure.name?.startsWith("PrismaClient") === true ||
       failure.code?.startsWith("P") === true ||
       /NEXTAUTH_SECRET|AUTH_SECRET|DATABASE_URL/i.test(failure.message ?? "");

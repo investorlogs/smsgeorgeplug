@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { parsePaymentEvent, verifyPaymentSignature } from "@/lib/payment";
+import { parseTransactionId, verifyTransaction } from "@/lib/payment";
 import { getCurrentSession } from "@/lib/session";
 import { creditCompletedDeposit } from "@/lib/wallet-credit";
 
@@ -10,45 +10,36 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const rawBody = await request.text();
-  if (!verifyPaymentSignature(rawBody, request.headers)) {
-    return NextResponse.json({ error: "Invalid payment signature" }, { status: 401 });
+  const body = (await request.json().catch(() => null)) as { transactionId?: unknown } | null;
+  const transactionId = parseTransactionId(body?.transactionId);
+  if (!transactionId) {
+    return NextResponse.json({ error: "Invalid payment reference" }, { status: 400 });
   }
 
-  const event = parsePaymentEvent(rawBody);
-  if (!event) {
-    return NextResponse.json({ error: "Invalid payment event" }, { status: 400 });
-  }
-
-  if (!event.success) {
-    return NextResponse.json({ completed: false }, { status: 200 });
-  }
-
-  let result;
   try {
-    result = await creditCompletedDeposit(event.reference, event.amountKobo, session.sub);
+    const payment = await verifyTransaction(transactionId);
+    if (!payment.success) {
+      return NextResponse.json({ completed: false });
+    }
+
+    const result = await creditCompletedDeposit(payment.reference, payment.amountKobo, session.sub);
+    if (!result.ok) {
+      console.error("[wallet/deposit/verify] Paid transaction was not credited", {
+        transactionId,
+        reason: result.reason,
+      });
+      return NextResponse.json(
+        { error: "This payment could not be matched to your deposit. Please contact support." },
+        { status: result.reason === "forbidden" ? 403 : 409 },
+      );
+    }
+
+    return NextResponse.json({ completed: true, alreadyCompleted: result.alreadyCompleted });
   } catch (error) {
     console.error("[wallet/deposit/verify] Failed to verify deposit", error);
-    return NextResponse.json({ error: "Unable to verify payment" }, { status: 500 });
+    return NextResponse.json(
+      { error: "We could not confirm your payment yet. If you were charged, your wallet will update shortly." },
+      { status: 502 },
+    );
   }
-  if (!result.ok) {
-    const status = result.reason === "forbidden"
-      ? 403
-      : result.reason === "amount_mismatch"
-        ? 400
-        : result.reason === "invalid_state"
-          ? 409
-          : 404;
-    const error =
-      result.reason === "forbidden"
-        ? "Forbidden"
-        : result.reason === "amount_mismatch"
-          ? "Payment amount mismatch"
-          : result.reason === "invalid_state"
-            ? "Payment transaction is not payable"
-            : "Payment transaction not found";
-    return NextResponse.json({ error }, { status });
-  }
-
-  return NextResponse.json({ completed: true, alreadyCompleted: result.alreadyCompleted });
 }

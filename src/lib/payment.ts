@@ -2,92 +2,96 @@ import "server-only";
 
 import crypto from "node:crypto";
 
-export type PaymentEvent = {
+const API_URL = "https://api.flutterwave.com/v3";
+const TIMEOUT_MS = 15_000;
+
+export type VerifiedPayment = {
   reference: string;
   amountKobo: number;
   success: boolean;
 };
 
-function timingSafeHexEquals(left: string, right: string): boolean {
-  const leftBuffer = Buffer.from(left.trim(), "utf8");
-  const rightBuffer = Buffer.from(right.trim(), "utf8");
-  return leftBuffer.length === rightBuffer.length && crypto.timingSafeEqual(leftBuffer, rightBuffer);
+function getSecretKey(): string {
+  const key = process.env.FLUTTERWAVE_SECRET_KEY?.trim();
+  if (!key) throw new Error("FLUTTERWAVE_SECRET_KEY is not configured");
+  // On the live site a test key would let anyone fund a wallet with a test card.
+  if (process.env.VERCEL_ENV === "production" && /^FLWSECK_TEST/i.test(key)) {
+    throw new Error("FLUTTERWAVE_SECRET_KEY is a test key, which is not allowed in production");
+  }
+  return key;
 }
 
-export function verifyPaymentSignature(rawBody: string, headers: Headers): boolean {
-  const secret = process.env.PAYMENT_SECRET_KEY;
-  if (!secret) return false;
+async function flutterwaveFetch(path: string, init?: { method: "POST"; body: string }) {
+  const response = await fetch(`${API_URL}${path}`, {
+    ...init,
+    headers: {
+      Accept: "application/json",
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${getSecretKey()}`,
+    },
+    cache: "no-store",
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+  const payload = (await response.json().catch(() => null)) as {
+    status?: unknown;
+    data?: Record<string, unknown> | null;
+  } | null;
 
-  const provider = (process.env.PAYMENT_PROVIDER ?? "GENERIC").trim().toUpperCase();
-
-  if (provider === "PAYSTACK") {
-    const signature = headers.get("x-paystack-signature") ?? "";
-    const expected = crypto.createHmac("sha512", secret).update(rawBody, "utf8").digest("hex");
-    return timingSafeHexEquals(signature, expected);
+  if (!response.ok || payload?.status !== "success" || !payload.data) {
+    throw new Error(`Flutterwave request failed (HTTP ${response.status})`);
   }
-
-  if (provider === "FLUTTERWAVE") {
-    const signature = headers.get("verif-hash") ?? "";
-    return timingSafeHexEquals(signature, secret);
-  }
-
-  const signature =
-    headers.get("x-georgeplug-signature") ??
-    headers.get("x-webhook-signature") ??
-    "";
-  const expected = crypto.createHmac("sha256", secret).update(rawBody, "utf8").digest("hex");
-  return timingSafeHexEquals(signature, expected);
+  return payload.data;
 }
 
-export function parsePaymentEvent(rawBody: string): PaymentEvent | null {
-  try {
-    const payload = JSON.parse(rawBody) as Record<string, unknown>;
-    const data =
-      payload.data && typeof payload.data === "object"
-        ? (payload.data as Record<string, unknown>)
-        : payload;
+export async function createCheckout(input: {
+  reference: string;
+  amountKobo: number;
+  email: string;
+  name: string;
+  redirectUrl: string;
+}): Promise<string> {
+  const data = await flutterwaveFetch("/payments", {
+    method: "POST",
+    body: JSON.stringify({
+      tx_ref: input.reference,
+      amount: input.amountKobo / 100, // Flutterwave amounts are in naira.
+      currency: "NGN",
+      redirect_url: input.redirectUrl,
+      customer: { email: input.email, name: input.name },
+      customizations: { title: "GeorgePlug wallet deposit" },
+    }),
+  });
 
-    const reference =
-      (typeof data.reference === "string" && data.reference) ||
-      (typeof data.tx_ref === "string" && data.tx_ref) ||
-      (typeof payload.reference === "string" && payload.reference) ||
-      "";
-
-    const rawAmount =
-      data.amountKobo ??
-      data.amount_kobo ??
-      data.amount ??
-      payload.amountKobo ??
-      payload.amount;
-
-    const amount = typeof rawAmount === "number" ? rawAmount : Number(rawAmount);
-
-    const status =
-      (typeof data.status === "string" && data.status) ||
-      (typeof payload.status === "string" && payload.status) ||
-      "";
-
-    const success = ["completed", "success", "successful", "paid"].includes(status.toLowerCase()) ||
-      payload.success === true;
-
-    if (!reference || !Number.isSafeInteger(amount) || amount <= 0) return null;
-
-    const provider = (process.env.PAYMENT_PROVIDER ?? "GENERIC").trim().toUpperCase();
-    const amountKobo = provider === "FLUTTERWAVE" ? Math.round(amount * 100) : amount;
-
-    return { reference, amountKobo, success };
-  } catch {
-    return null;
+  if (typeof data.link !== "string" || !data.link.startsWith("https://")) {
+    throw new Error("Flutterwave did not return a checkout link");
   }
+  return data.link;
 }
 
-export function buildCheckoutUrl(reference: string, amountKobo: number, origin: string): string {
-  const baseUrl = process.env.PAYMENT_CHECKOUT_URL?.trim();
-  if (!baseUrl) throw new Error("PAYMENT_CHECKOUT_URL is not configured");
+// The only trusted source for a payment's status and amount. Browser redirects
+// and webhook bodies are used just to learn which transaction to look up.
+export async function verifyTransaction(transactionId: string): Promise<VerifiedPayment> {
+  const data = await flutterwaveFetch(`/transactions/${encodeURIComponent(transactionId)}/verify`);
+  const amount = Number(data.amount);
 
-  const url = new URL(baseUrl);
-  url.searchParams.set("reference", reference);
-  url.searchParams.set("amount", String(amountKobo));
-  url.searchParams.set("callback_url", `${origin}/wallet?reference=${encodeURIComponent(reference)}`);
-  return url.toString();
+  return {
+    reference: typeof data.tx_ref === "string" ? data.tx_ref : "",
+    amountKobo: Math.round(amount * 100),
+    success: data.status === "successful" && data.currency === "NGN" && amount > 0,
+  };
+}
+
+export function parseTransactionId(value: unknown): string | null {
+  const id = typeof value === "number" ? String(value) : value;
+  return typeof id === "string" && /^\d{1,20}$/.test(id) ? id : null;
+}
+
+export function verifyWebhookSignature(headers: Headers): boolean {
+  const secret = process.env.FLUTTERWAVE_SECRET_HASH?.trim();
+  if (!secret || secret.length < 16) {
+    console.error("[payment] FLUTTERWAVE_SECRET_HASH is missing or too short; rejecting webhook");
+    return false;
+  }
+  const digest = (value: string) => crypto.createHash("sha256").update(value, "utf8").digest();
+  return crypto.timingSafeEqual(digest(headers.get("verif-hash") ?? ""), digest(secret));
 }

@@ -49,6 +49,7 @@ export default function WalletPage() {
   const [loading, setLoading] = useState(true);
   const [depositing, setDepositing] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
 
   async function loadWallet() {
     setLoading(true);
@@ -71,8 +72,47 @@ export default function WalletPage() {
     }
   }
 
+  // Flutterwave returns the customer here with ?status, ?tx_ref and ?transaction_id.
+  // The server confirms the payment with Flutterwave before crediting anything.
+  async function confirmPayment(transactionId: string) {
+    setNotice("Confirming your payment…");
+    let failure = "";
+
+    try {
+      const response = await fetch("/api/wallet/deposit/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ transactionId }),
+      });
+      const data = await parseJsonResponse(response);
+      if (!response.ok) {
+        throw new Error(typeof data.error === "string" ? data.error : "Unable to confirm payment");
+      }
+      setNotice(
+        data.completed === true
+          ? "Payment received. Your wallet has been credited."
+          : "This payment has not completed. If you were charged, your wallet will update shortly.",
+      );
+    } catch (caught) {
+      setNotice("");
+      failure = caught instanceof Error ? caught.message : "Unable to confirm payment";
+    }
+
+    await loadWallet();
+    if (failure) setError(failure);
+  }
+
   useEffect(() => {
-    void loadWallet();
+    const params = new URLSearchParams(window.location.search);
+    const transactionId = params.get("transaction_id");
+    if (params.has("tx_ref")) window.history.replaceState(null, "", "/wallet");
+
+    if (transactionId) {
+      void confirmPayment(transactionId);
+    } else {
+      if (params.has("tx_ref")) setNotice("Payment was not completed. You have not been credited.");
+      void loadWallet();
+    }
   }, []);
 
   function selectPreset(kobo: number) {
@@ -132,6 +172,12 @@ export default function WalletPage() {
       {error && (
         <div role="alert" className="mb-6 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">
           {error}
+        </div>
+      )}
+
+      {notice && (
+        <div role="status" className="mb-6 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-300">
+          {notice}
         </div>
       )}
 

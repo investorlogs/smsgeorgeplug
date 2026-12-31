@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import { prisma } from "@/lib/prisma";
-import { buildCheckoutUrl } from "@/lib/payment";
+import { createCheckout } from "@/lib/payment";
 import { getCurrentSession } from "@/lib/session";
 
 const depositSchema = z.object({
@@ -64,7 +64,13 @@ export async function POST(request: Request) {
     }
 
     try {
-      const checkoutUrl = buildCheckoutUrl(reference, amountKobo, new URL(request.url).origin);
+      const checkoutUrl = await createCheckout({
+        reference,
+        amountKobo,
+        email: session.email,
+        name: session.name,
+        redirectUrl: `${new URL(request.url).origin}/wallet`,
+      });
       return NextResponse.json({ reference, amountKobo, checkoutUrl }, { status: 201 });
     } catch (error) {
       try {
@@ -76,11 +82,9 @@ export async function POST(request: Request) {
         console.error("[wallet/deposit/init] Failed to mark transaction FAILED", updateError);
       }
 
-      if (process.env.NODE_ENV !== "production") {
-        console.error("[wallet/deposit/init] Checkout configuration failed", error);
-      }
+      console.error("[wallet/deposit/init] Could not create checkout", error);
 
-      return NextResponse.json({ error: "Payment gateway is not configured" }, { status: 503 });
+      return NextResponse.json({ error: "Payments are unavailable right now. Please try again later." }, { status: 503 });
     }
   } catch (error) {
     const extended = error as Error & { code?: string; meta?: unknown };

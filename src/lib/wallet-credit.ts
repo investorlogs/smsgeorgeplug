@@ -22,7 +22,7 @@ export async function creditCompletedDeposit(reference: string, amountKobo: numb
       return { ok: false as const, reason: "forbidden" as const };
     }
 
-    if (transaction.type !== "DEPOSIT" || transaction.amountKobo !== amountKobo) {
+    if (transaction.type !== "DEPOSIT" || amountKobo < transaction.amountKobo) {
       return { ok: false as const, reason: "amount_mismatch" as const };
     }
 
@@ -31,7 +31,6 @@ export async function creditCompletedDeposit(reference: string, amountKobo: numb
         id: transaction.id,
         type: "DEPOSIT",
         status: "PENDING",
-        amountKobo,
       },
       data: { status: "COMPLETED" },
     });
@@ -49,7 +48,7 @@ export async function creditCompletedDeposit(reference: string, amountKobo: numb
 
     await tx.user.update({
       where: { id: transaction.userId },
-      data: { walletBalanceKobo: { increment: amountKobo } },
+      data: { walletBalanceKobo: { increment: transaction.amountKobo } },
     });
 
     return { ok: true as const, alreadyCompleted: false as const };

@@ -1,22 +1,8 @@
-import type { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 
+import { syncPendingOrder, type OrderState } from "@/lib/orders";
 import { prisma } from "@/lib/prisma";
 import { getCurrentSession } from "@/lib/session";
-import { checkFiveSimCode } from "@/lib/vendor/fivesim";
-
-function extractCode(check: Awaited<ReturnType<typeof checkFiveSimCode>>): string | null {
-  for (const sms of check.sms) {
-    if (sms.code?.trim()) return sms.code.trim();
-
-    const text = sms.text?.trim();
-    if (text) {
-      const match = text.match(/\b(\d{4,8})\b/);
-      if (match) return match[1];
-    }
-  }
-  return null;
-}
 
 export async function GET(
   _request: Request,
@@ -28,9 +14,7 @@ export async function GET(
   }
 
   const { id } = await context.params;
-  const order = await prisma.numberOrder.findUnique({
-    where: { id },
-  });
+  const order = await prisma.numberOrder.findUnique({ where: { id } });
 
   if (!order) {
     return NextResponse.json({ error: "Order not found" }, { status: 404 });
@@ -40,72 +24,13 @@ export async function GET(
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
-  if (order.status === "COMPLETED" && order.code) {
-    return NextResponse.json({
-      status: "COMPLETED",
-      code: order.code,
-      phoneNumber: order.phoneNumber,
-    });
-  }
-
-  if (order.status === "CANCELLED" || order.status === "EXPIRED") {
-    return NextResponse.json({
-      status: order.status,
-      code: null,
-      phoneNumber: order.phoneNumber,
-    });
-  }
-
+  let state: OrderState = order;
   try {
-    const check = await checkFiveSimCode(order.providerOrderId);
-    const code = extractCode(check);
-
-    if (!code) {
-      return NextResponse.json({
-        status: "PENDING_CODE",
-        code: null,
-        phoneNumber: order.phoneNumber,
-      });
-    }
-
-    const completed = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
-      const current = await tx.numberOrder.findUnique({
-        where: { id: order.id },
-      });
-
-      if (!current) throw new Error("Order disappeared during completion");
-
-      if (current.status === "COMPLETED" && current.code) {
-        return current;
-      }
-
-      await tx.numberOrder.update({
-        where: { id: order.id },
-        data: { code, status: "COMPLETED" },
-      });
-
-      await tx.adminProfitLedger.create({
-        data: {
-          orderId: order.id,
-          vendorCostNgnKobo: order.vendorCostNgnKobo,
-          profitEarnedKobo: order.profitKobo,
-        },
-      });
-
-      return { ...current, code, status: "COMPLETED" as const };
-    });
-
-    return NextResponse.json({
-      status: "COMPLETED",
-      code: completed.code,
-      phoneNumber: order.phoneNumber,
-    });
+    state = await syncPendingOrder(order);
   } catch (error) {
+    // Still pending: the next poll checks again.
     console.error("Vendor code polling failed", error);
-    return NextResponse.json({
-      status: "PENDING_CODE",
-      code: null,
-      phoneNumber: order.phoneNumber,
-    });
   }
+
+  return NextResponse.json({ status: state.status, code: state.code, phoneNumber: order.phoneNumber });
 }

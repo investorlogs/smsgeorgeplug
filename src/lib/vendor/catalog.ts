@@ -48,6 +48,11 @@ const sandboxServices: CatalogService[] = [
   { slug: "instagram", name: "Instagram", qty: 650, priceUsd: 0.15 },
 ];
 
+// Sample data is only for local development without a real 5sim key.
+export function canUseSampleData(): boolean {
+  return process.env.NODE_ENV === "development" && !process.env.FIVESIM_API_KEY?.trim();
+}
+
 function normalizeSlug(value: string): string {
   return value
     .trim()
@@ -87,10 +92,13 @@ async function fetchGuestCatalog(path: string): Promise<unknown> {
       "User-Agent": "Mozilla/5.0 GeorgePlug/1.0",
     },
     cache: "no-store",
+    signal: AbortSignal.timeout(15_000),
   });
 
   if (!response.ok) {
-    throw new Error(`5sim catalog request failed (${response.status})`);
+    throw Object.assign(new Error(`5sim catalog request failed (${response.status})`), {
+      status: response.status === 429 ? 503 : 502,
+    });
   }
 
   return response.json();
@@ -147,10 +155,6 @@ export async function getCountriesCatalog(): Promise<CatalogCountry[]> {
     const unique = new Map<string, CatalogCountry>();
     countries.forEach((country) => unique.set(country.slug, country));
 
-    if (process.env.NODE_ENV === "development" && !unique.has("russia")) {
-      unique.set("russia", { slug: "russia", name: "Russia" });
-    }
-
     const sorted = [...unique.values()].sort((a, b) => a.name.localeCompare(b.name));
 
     if (sorted.length === 0) throw new Error("5sim returned an empty countries catalog");
@@ -164,7 +168,7 @@ export async function getCountriesCatalog(): Promise<CatalogCountry[]> {
       message: error instanceof Error ? error.message : String(error),
     });
 
-    if (process.env.NODE_ENV === "development") return sandboxCountries;
+    if (canUseSampleData()) return sandboxCountries;
     throw error;
   }
 }
@@ -244,24 +248,44 @@ export async function getServicesCatalog(countryInput: string): Promise<CatalogS
       message: error instanceof Error ? error.message : String(error),
     });
 
-    if (process.env.NODE_ENV === "development") return sandboxServices;
+    if (canUseSampleData()) return sandboxServices;
     throw error;
   }
 }
 
-export async function getCatalogServicePriceUsd(country: string, service: string): Promise<{ priceUsd: number; source: "live" | "sandbox" } | null> {
-  const normalizedCountry = normalizeSlug(country);
-  const normalizedService = normalizeSlug(service);
+// Holds the request itself, so simultaneous lookups share one 5sim call.
+const priceCache = new Map<string, { expiresAt: number; request: Promise<unknown> }>();
 
-  try {
-    const services = await getServicesCatalog(normalizedCountry);
-    const matched = services.find((item) => item.slug === normalizedService);
-    if (!matched) return null;
+// Returns the highest cost among operators that have this service in stock.
+// Numbers are bought from "any" operator, so pricing from a cheaper one could
+// sell below cost. Returns null when the service is out of stock.
+export async function getHighestInStockCostUsd(countryInput: string, serviceInput: string): Promise<number | null> {
+  const country = normalizeSlug(countryInput);
+  const service = normalizeSlug(serviceInput);
 
-    const liveCache = serviceCache.get(normalizedCountry);
-    const source = liveCache?.expiresAt && liveCache.expiresAt > Date.now() ? "live" : "sandbox";
-    return { priceUsd: matched.priceUsd, source };
-  } catch {
-    return null;
+  let entry = priceCache.get(country);
+  if (!entry || entry.expiresAt <= Date.now()) {
+    entry = {
+      expiresAt: Date.now() + 60 * 1000,
+      request: fetchGuestCatalog(`/guest/prices?country=${encodeURIComponent(country)}`),
+    };
+    priceCache.set(country, entry);
   }
+
+  let payload: unknown;
+  try {
+    payload = await entry.request;
+  } catch (error) {
+    if (priceCache.get(country) === entry) priceCache.delete(country);
+    throw error;
+  }
+
+  const operators = (payload as Record<string, Record<string, Record<string, { cost?: unknown; count?: unknown }>>>)
+    ?.[country]?.[service];
+  const costs = Object.values(operators ?? {})
+    .filter((operator) => Number(operator?.count) > 0)
+    .map((operator) => Number(operator.cost))
+    .filter((cost) => Number.isFinite(cost) && cost > 0);
+
+  return costs.length > 0 ? Math.max(...costs) : null;
 }

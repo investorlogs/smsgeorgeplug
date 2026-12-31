@@ -64,6 +64,9 @@ async function HeaderActions() {
         >
           Dashboard
         </Link>
+        <Link href="/orders" className="text-sm font-medium text-zinc-300 hover:text-white">
+          Orders
+        </Link>
         <LogoutButton />
       </>
     );

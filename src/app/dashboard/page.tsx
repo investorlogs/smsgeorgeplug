@@ -33,7 +33,6 @@ export default function DashboardPage() {
 	const [polling, setPolling] = useState(false);
 	const [error, setError] = useState("");
 	const [copied, setCopied] = useState("");
-	const [priceSource, setPriceSource] = useState<"live" | "sandbox" | null>(null);
 
 	useEffect(() => {
 		const controller = new AbortController();
@@ -53,7 +52,7 @@ export default function DashboardPage() {
 					name: item.name,
 				}));
 				setCountries(options);
-				if (options.length > 0) setCountry(options.find((item) => item.slug === "russia")?.slug ?? options[0].slug);
+				if (options.length > 0) setCountry(options.find((item) => item.slug === "england")?.slug ?? options[0].slug);
 			} catch (caught) {
 				if (!(caught instanceof DOMException && caught.name === "AbortError")) {
 					setError(caught instanceof Error ? caught.message : "Unable to load countries");
@@ -81,7 +80,6 @@ export default function DashboardPage() {
 			setServices([]);
 			setService("");
 			setPriceKobo(null);
-			setPriceSource(null);
 
 			try {
 				const response = await fetch(
@@ -118,7 +116,6 @@ export default function DashboardPage() {
 		if (!country || !service) {
 			setLoadingPrice(false);
 			setPriceKobo(null);
-			setPriceSource(null);
 			return;
 		}
 
@@ -127,7 +124,6 @@ export default function DashboardPage() {
 		async function loadPrice() {
 			setLoadingPrice(true);
 			setPriceKobo(null);
-			setPriceSource(null);
 			setError("");
 
 			try {
@@ -138,7 +134,6 @@ export default function DashboardPage() {
 				const data = await response.json();
 				if (!response.ok) throw new Error(data.error ?? "Unable to load price");
 				setPriceKobo(data.sellingPriceKobo);
-				setPriceSource(data.source === "sandbox" ? "sandbox" : "live");
 			} catch (caught) {
 				if (!(caught instanceof DOMException && caught.name === "AbortError")) {
 					setError(caught instanceof Error ? caught.message : "Unable to load price");
@@ -197,6 +192,12 @@ export default function DashboardPage() {
 					setCode(data.code);
 					setPolling(false);
 					stopped = true;
+				} else if (data.status === "EXPIRED" || data.status === "CANCELLED") {
+					setPhoneNumber("");
+					setOrderId("");
+					setPolling(false);
+					stopped = true;
+					setError("No code arrived for this number, so the full amount was refunded to your wallet.");
 				}
 			} catch (caught) {
 				if (!stopped) {
@@ -276,11 +277,6 @@ export default function DashboardPage() {
 										? formatNaira(priceKobo)
 										: "Unavailable"}
 							</span>
-							{priceSource && (
-								<span className="text-xs font-medium text-zinc-500">
-									{priceSource === "live" ? "Live instant price" : "GeorgePlug estimate"}
-								</span>
-							)}
 						</div>
 					</div>
 
