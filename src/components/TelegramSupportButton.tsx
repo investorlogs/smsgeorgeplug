@@ -1,4 +1,4 @@
-const TELEGRAM_SUPPORT_URL = "https://t.me/investorlogs1";
+const TELEGRAM_SUPPORT_URL = "https://t.me/PlugsSupports";
 
 export function TelegramSupportButton() {
   return (
