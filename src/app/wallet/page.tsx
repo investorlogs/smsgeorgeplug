@@ -50,70 +50,81 @@ export default function WalletPage() {
   const [depositing, setDepositing] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-
-  async function loadWallet() {
-    setLoading(true);
-    setError("");
-
-    try {
-      const response = await fetch("/api/wallet", { cache: "no-store" });
-      const data = await parseJsonResponse(response);
-
-      if (!response.ok) {
-        throw new Error(typeof data.error === "string" ? data.error : "Unable to load wallet");
-      }
-
-      setBalance(typeof data.walletBalanceKobo === "number" ? data.walletBalanceKobo : 0);
-      setTransactions(Array.isArray(data.transactions) ? (data.transactions as Transaction[]) : []);
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to load wallet");
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  // Flutterwave returns the customer here with ?status, ?tx_ref and ?transaction_id.
-  // The server confirms the payment with Flutterwave before crediting anything.
-  async function confirmPayment(transactionId: string) {
-    setNotice("Confirming your payment…");
-    let failure = "";
-
-    try {
-      const response = await fetch("/api/wallet/deposit/verify", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ transactionId }),
-      });
-      const data = await parseJsonResponse(response);
-      if (!response.ok) {
-        throw new Error(typeof data.error === "string" ? data.error : "Unable to confirm payment");
-      }
-      setNotice(
-        data.completed === true
-          ? "Payment received. Your wallet has been credited."
-          : "This payment has not completed. If you were charged, your wallet will update shortly.",
-      );
-    } catch (caught) {
-      setNotice("");
-      failure = caught instanceof Error ? caught.message : "Unable to confirm payment";
-    }
-
-    await loadWallet();
-    if (failure) setError(failure);
-  }
+  const [emailVerified, setEmailVerified] = useState(true);
+  const [sendingEmail, setSendingEmail] = useState(false);
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const transactionId = params.get("transaction_id");
-    if (params.has("tx_ref")) window.history.replaceState(null, "", "/wallet");
+    async function loadWallet() {
+      try {
+        const response = await fetch("/api/wallet", { cache: "no-store" });
+        const data = await parseJsonResponse(response);
 
-    if (transactionId) {
-      void confirmPayment(transactionId);
-    } else {
-      if (params.has("tx_ref")) setNotice("Payment was not completed. You have not been credited.");
-      void loadWallet();
+        if (!response.ok) {
+          throw new Error(typeof data.error === "string" ? data.error : "Unable to load wallet");
+        }
+
+        setBalance(typeof data.walletBalanceKobo === "number" ? data.walletBalanceKobo : 0);
+        setTransactions(Array.isArray(data.transactions) ? (data.transactions as Transaction[]) : []);
+        setEmailVerified(data.emailVerified !== false);
+      } catch (caught) {
+        setError(caught instanceof Error ? caught.message : "Unable to load wallet");
+      } finally {
+        setLoading(false);
+      }
     }
+
+    // Flutterwave returns the customer here with ?status, ?tx_ref and ?transaction_id.
+    // The server confirms the payment with Flutterwave before crediting anything.
+    async function confirmPayment(transactionId: string) {
+      try {
+        const response = await fetch("/api/wallet/deposit/verify", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ transactionId }),
+        });
+        const data = await parseJsonResponse(response);
+        if (!response.ok) {
+          throw new Error(typeof data.error === "string" ? data.error : "Unable to confirm payment");
+        }
+        setNotice(
+          data.completed === true
+            ? "Payment received. Your wallet has been credited."
+            : "This payment has not completed. If you were charged, your wallet will update shortly.",
+        );
+      } catch (caught) {
+        setError(caught instanceof Error ? caught.message : "Unable to confirm payment");
+      }
+    }
+
+    async function start() {
+      const params = new URLSearchParams(window.location.search);
+      const transactionId = params.get("transaction_id");
+      const returned = params.has("tx_ref");
+      if (returned) window.history.replaceState(null, "", "/wallet");
+
+      if (transactionId) await confirmPayment(transactionId);
+      await loadWallet();
+      if (returned && !transactionId) setNotice("Payment was not completed. Nothing was added to your wallet.");
+    }
+
+    void start();
   }, []);
+
+  async function resendVerification() {
+    setSendingEmail(true);
+    setError("");
+    try {
+      const response = await fetch("/api/auth/resend-verification", { method: "POST" });
+      const data = await parseJsonResponse(response);
+      if (!response.ok) throw new Error(typeof data.error === "string" ? data.error : "Unable to send the email");
+      if (data.verified === true) setEmailVerified(true);
+      else setNotice("Email sent. Open it and press Confirm email, then refresh this page. Check your spam folder too.");
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to send the email");
+    } finally {
+      setSendingEmail(false);
+    }
+  }
 
   function selectPreset(kobo: number) {
     setAmountKobo(kobo);
@@ -181,6 +192,20 @@ export default function WalletPage() {
         </div>
       )}
 
+      {!emailVerified && (
+        <div className="mb-6 flex flex-col gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-200 sm:flex-row sm:items-center sm:justify-between">
+          <span>Confirm your email address before adding money. We sent you a link when you signed up.</span>
+          <button
+            type="button"
+            onClick={resendVerification}
+            disabled={sendingEmail}
+            className="shrink-0 rounded-lg bg-amber-400 px-3 py-2 font-semibold text-zinc-950 hover:bg-amber-300 disabled:opacity-60"
+          >
+            {sendingEmail ? "Sending…" : "Send the link again"}
+          </button>
+        </div>
+      )}
+
       <section className="grid gap-6 lg:grid-cols-[360px_1fr]">
         <form onSubmit={deposit} className="h-fit rounded-2xl border border-zinc-800 bg-zinc-900 p-5 sm:p-6">
           <h2 className="text-lg font-semibold text-white">Fund wallet</h2>
@@ -219,7 +244,7 @@ export default function WalletPage() {
 
           <button
             type="submit"
-            disabled={depositing || amountKobo < 50000}
+            disabled={depositing || !emailVerified || amountKobo < 50000}
             className="mt-5 w-full rounded-xl bg-emerald-500 px-4 py-3 font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-60"
           >
             {depositing ? "Opening checkout…" : `Deposit ${formatNaira(amountKobo)}`}

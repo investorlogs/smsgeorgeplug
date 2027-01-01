@@ -40,10 +40,6 @@ export function SearchableCombobox({
     return () => document.removeEventListener("mousedown", closeOutside);
   }, []);
 
-  useEffect(() => {
-    setQuery("");
-  }, [value]);
-
   const filtered = useMemo(() => {
     const normalized = query.trim().toLowerCase();
     if (!normalized) return options;
@@ -85,6 +81,7 @@ export function SearchableCombobox({
                 type="button"
                 onClick={() => {
                   onChange(option.slug);
+                  setQuery("");
                   setOpen(false);
                 }}
                 className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-sm transition ${

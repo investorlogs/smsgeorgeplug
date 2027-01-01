@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { syncPendingOrdersForUser } from "@/lib/orders";
+import { syncPendingOrders } from "@/lib/orders";
 import { prisma } from "@/lib/prisma";
 import { getCurrentSession } from "@/lib/session";
 
@@ -11,7 +11,7 @@ export async function GET() {
   }
 
   try {
-    await syncPendingOrdersForUser(session.sub);
+    await syncPendingOrders({ userId: session.sub });
 
     const orders = await prisma.numberOrder.findMany({
       where: { userId: session.sub },

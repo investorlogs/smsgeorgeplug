@@ -5,7 +5,7 @@ import { Suspense } from "react";
 
 import { LogoutButton } from "@/components/LogoutButton";
 import { TelegramSupportButton } from "@/components/TelegramSupportButton";
-import { getCurrentSession } from "@/lib/session";
+import { getCookieSession } from "@/lib/session";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -53,7 +53,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
 }
 
 async function HeaderActions() {
-  const session = await getCurrentSession();
+  const session = await getCookieSession();
 
   if (session) {
     return (

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { syncPendingOrdersForUser } from "@/lib/orders";
+import { syncPendingOrders } from "@/lib/orders";
 import { prisma } from "@/lib/prisma";
 import { getCurrentSession } from "@/lib/session";
 
@@ -12,12 +12,13 @@ export async function GET() {
     }
 
     // Refund orders whose code never arrived, even if the customer left the page.
-    await syncPendingOrdersForUser(session.sub, new Date(Date.now() - 10 * 60 * 1000));
+    await syncPendingOrders({ userId: session.sub, createdAt: { lt: new Date(Date.now() - 10 * 60 * 1000) } });
 
     const user = await prisma.user.findUnique({
       where: { id: session.sub },
       select: {
         walletBalanceKobo: true,
+        emailVerifiedAt: true,
         walletTransactions: {
           orderBy: { createdAt: "desc" },
           take: 50,
@@ -40,6 +41,7 @@ export async function GET() {
     return NextResponse.json(
       {
         walletBalanceKobo: user.walletBalanceKobo,
+        emailVerified: user.emailVerifiedAt !== null,
         transactions: user.walletTransactions,
       },
       { status: 200 },

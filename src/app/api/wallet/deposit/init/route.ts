@@ -33,6 +33,12 @@ export async function POST(request: Request) {
     }
 
     const { amountKobo } = parsed.data;
+
+    const user = await prisma.user.findUnique({ where: { id: session.sub }, select: { emailVerifiedAt: true } });
+    if (!user?.emailVerifiedAt) {
+      return NextResponse.json({ error: "Please confirm your email address before adding money." }, { status: 403 });
+    }
+
     const reference = `GP-${Date.now()}-${crypto.randomBytes(12).toString("hex")}`;
 
     try {

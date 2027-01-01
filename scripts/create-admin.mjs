@@ -48,8 +48,8 @@ try {
   const passwordHash = await bcrypt.hash(password, 12);
   await prisma.user.upsert({
     where: { email },
-    create: { email, name: "Admin", passwordHash, role: "ADMIN" },
-    update: { passwordHash, role: "ADMIN" },
+    create: { email, name: "Admin", passwordHash, role: "ADMIN", emailVerifiedAt: new Date() },
+    update: { passwordHash, role: "ADMIN", emailVerifiedAt: new Date(), sessionVersion: { increment: 1 } },
   });
   console.log("Admin account is ready. You can now log in.");
 } finally {

@@ -3,7 +3,9 @@ import bcrypt from "bcryptjs";
 import { z } from "zod";
 
 import { createSessionToken, SESSION_COOKIE, SESSION_DURATION_SECONDS } from "@/lib/auth";
+import { sendVerificationEmail } from "@/lib/auth-tokens";
 import { prisma } from "@/lib/prisma";
+import { clientIp, withinLimits } from "@/lib/rate-limit";
 
 const signupSchema = z.object({
   name: z.string().trim().min(2, "Name must be at least 2 characters").max(80),
@@ -66,6 +68,10 @@ export async function POST(request: Request) {
     }
 
     const { name, email, password } = parsed.data;
+
+    if (!(await withinLimits([{ name: "signup-ip", id: clientIp(request), max: 30, windowSeconds: 3600 }]))) {
+      return NextResponse.json({ error: "Too many sign-ups from this network. Please try again later." }, { status: 429 });
+    }
 
     // The admin account is created with `npm run admin:create`, never by public
     // signup, because signup does not prove ownership of the email address.
@@ -134,6 +140,13 @@ export async function POST(request: Request) {
       throw error;
     }
 
+    try {
+      await sendVerificationEmail(user);
+    } catch (error) {
+      // The customer can send it again from their wallet.
+      console.error("[signup] Could not send verification email", error);
+    }
+
     let token: string;
     try {
       token = await createSessionToken({
@@ -141,6 +154,7 @@ export async function POST(request: Request) {
         email: user.email,
         role: user.role,
         name: user.name ?? name,
+        version: 0,
       });
     } catch (error) {
       logSignupError(error);

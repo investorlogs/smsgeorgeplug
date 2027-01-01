@@ -72,20 +72,24 @@ export async function syncPendingOrder(order: NumberOrder): Promise<OrderState> 
   });
 }
 
-// Settles a customer's pending orders. A vendor failure leaves that order
-// pending so that it is checked again next time.
-export async function syncPendingOrdersForUser(userId: string, createdBefore?: Date): Promise<void> {
+// Settles pending orders, newest first so that one stuck order cannot block the
+// rest. A vendor failure leaves that order pending to be checked again later.
+export async function syncPendingOrders(where: Prisma.NumberOrderWhereInput, limit = 10): Promise<number> {
   const pending = await prisma.numberOrder.findMany({
-    where: { userId, status: "PENDING_CODE", ...(createdBefore ? { createdAt: { lt: createdBefore } } : {}) },
-    orderBy: { createdAt: "asc" },
-    take: 10,
+    where: { ...where, status: "PENDING_CODE" },
+    orderBy: { createdAt: "desc" },
+    take: limit,
   });
 
-  await Promise.all(
-    pending.map((order) =>
-      syncPendingOrder(order).catch((error) => {
-        console.error("[orders] Could not check pending order", { orderId: order.id, error });
-      }),
-    ),
-  );
+  // Small groups, because 5sim rejects bursts of requests.
+  for (let start = 0; start < pending.length; start += 10) {
+    await Promise.all(
+      pending.slice(start, start + 10).map((order) =>
+        syncPendingOrder(order).catch((error) => {
+          console.error("[orders] Could not check pending order", { orderId: order.id, error });
+        }),
+      ),
+    );
+  }
+  return pending.length;
 }

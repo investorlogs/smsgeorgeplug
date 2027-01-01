@@ -34,11 +34,29 @@ export default function DashboardPage() {
 	const [error, setError] = useState("");
 	const [copied, setCopied] = useState("");
 
+	function selectService(slug: string) {
+		if (slug === service) return;
+		setService(slug);
+		setPriceKobo(null);
+		setLoadingPrice(true);
+		setError("");
+	}
+
+	function selectCountry(slug: string) {
+		if (slug === country) return;
+		setCountry(slug);
+		setServices([]);
+		setService("");
+		setPriceKobo(null);
+		setLoadingServices(true);
+		setLoadingPrice(true);
+		setError("");
+	}
+
 	useEffect(() => {
 		const controller = new AbortController();
 
 		async function loadCountries() {
-			setLoadingCountries(true);
 			try {
 				const response = await fetch("/api/catalog/countries", {
 					cache: "no-store",
@@ -52,10 +70,14 @@ export default function DashboardPage() {
 					name: item.name,
 				}));
 				setCountries(options);
-				if (options.length > 0) setCountry(options.find((item) => item.slug === "england")?.slug ?? options[0].slug);
+				if (options.length > 0) {
+					setLoadingServices(true);
+					setCountry(options.find((item) => item.slug === "england")?.slug ?? options[0].slug);
+				}
 			} catch (caught) {
 				if (!(caught instanceof DOMException && caught.name === "AbortError")) {
 					setError(caught instanceof Error ? caught.message : "Unable to load countries");
+					setLoadingPrice(false);
 				}
 			} finally {
 				if (!controller.signal.aborted) setLoadingCountries(false);
@@ -67,20 +89,11 @@ export default function DashboardPage() {
 	}, []);
 
 	useEffect(() => {
-		if (!country) {
-			setServices([]);
-			setService("");
-			return;
-		}
+		if (!country) return;
 
 		const controller = new AbortController();
 
 		async function loadServices() {
-			setLoadingServices(true);
-			setServices([]);
-			setService("");
-			setPriceKobo(null);
-
 			try {
 				const response = await fetch(
 					`/api/catalog/services?country=${encodeURIComponent(country)}`,
@@ -102,6 +115,7 @@ export default function DashboardPage() {
 			} catch (caught) {
 				if (!(caught instanceof DOMException && caught.name === "AbortError")) {
 					setError(caught instanceof Error ? caught.message : "Unable to load services");
+					setLoadingPrice(false);
 				}
 			} finally {
 				if (!controller.signal.aborted) setLoadingServices(false);
@@ -113,19 +127,11 @@ export default function DashboardPage() {
 	}, [country]);
 
 	useEffect(() => {
-		if (!country || !service) {
-			setLoadingPrice(false);
-			setPriceKobo(null);
-			return;
-		}
+		if (!country || !service) return;
 
 		const controller = new AbortController();
 
 		async function loadPrice() {
-			setLoadingPrice(true);
-			setPriceKobo(null);
-			setError("");
-
 			try {
 				const response = await fetch(
 					`/api/orders/prices?country=${encodeURIComponent(country)}&service=${encodeURIComponent(service)}`,
@@ -252,7 +258,7 @@ export default function DashboardPage() {
 						placeholder={loadingCountries ? "Loading countries…" : "Select country"}
 						options={countries}
 						value={country}
-						onChange={setCountry}
+						onChange={selectCountry}
 						disabled={loadingCountries || countries.length === 0}
 					/>
 
@@ -262,7 +268,7 @@ export default function DashboardPage() {
 							placeholder={loadingServices ? "Loading services…" : "Select service"}
 							options={services}
 							value={service}
-							onChange={setService}
+							onChange={selectService}
 							disabled={loadingServices || !country || services.length === 0}
 						/>
 					</div>

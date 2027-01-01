@@ -8,6 +8,8 @@ export type SessionPayload = {
   email: string;
   role: "USER" | "ADMIN";
   name: string;
+  // Must match User.sessionVersion, which a password reset increases.
+  version: number;
 };
 
 function getSecret(): Uint8Array {
@@ -19,7 +21,7 @@ function getSecret(): Uint8Array {
 }
 
 export async function createSessionToken(payload: SessionPayload): Promise<string> {
-  return new SignJWT({ email: payload.email, role: payload.role, name: payload.name })
+  return new SignJWT({ email: payload.email, role: payload.role, name: payload.name, version: payload.version })
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(payload.sub)
     .setIssuedAt()
@@ -47,6 +49,7 @@ export async function verifySessionToken(token: string): Promise<SessionPayload 
       email: payload.email,
       role: payload.role,
       name: payload.name,
+      version: typeof payload.version === "number" ? payload.version : 0,
     };
   } catch {
     return null;

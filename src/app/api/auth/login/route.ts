@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import { createSessionToken, SESSION_COOKIE, SESSION_DURATION_SECONDS } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { clearLimit, clientIp, withinLimits, type Limit } from "@/lib/rate-limit";
 
 const loginSchema = z.object({
   email: z.string().trim().email("Enter a valid email address").transform((value) => value.toLowerCase()),
@@ -49,6 +50,21 @@ export async function POST(request: Request) {
     }
 
     const { email, password } = parsed.data;
+    const ip = clientIp(request);
+    const perVisitor: Limit = { name: "login", id: `${email}|${ip}`, max: 8, windowSeconds: 15 * 60 };
+    // The wider limits are generous because many customers can share one mobile IP.
+    const allowed = await withinLimits([
+      perVisitor,
+      { name: "login-ip", id: ip, max: 60, windowSeconds: 15 * 60 },
+      { name: "login-email", id: email, max: 50, windowSeconds: 60 * 60 },
+    ]);
+    if (!allowed) {
+      return NextResponse.json(
+        { error: "Too many sign-in attempts. Please wait 15 minutes or reset your password." },
+        { status: 429 },
+      );
+    }
+
     const user = await prisma.user.findUnique({
       where: { email },
       select: {
@@ -57,6 +73,7 @@ export async function POST(request: Request) {
         email: true,
         role: true,
         passwordHash: true,
+        sessionVersion: true,
       },
     });
 
@@ -64,11 +81,14 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Invalid email or password" }, { status: 401 });
     }
 
+    await clearLimit(perVisitor);
+
     const token = await createSessionToken({
       sub: user.id,
       email: user.email,
       role: user.role,
       name: user.name ?? user.email,
+      version: user.sessionVersion,
     });
 
     const response = NextResponse.json({

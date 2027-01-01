@@ -38,12 +38,38 @@ model User {
   name             String?
   email            String             @unique
   passwordHash     String             @map("password")
+  emailVerifiedAt  DateTime?
+  sessionVersion   Int                @default(0)
   role             Role               @default(USER)
   walletBalanceKobo Int               @default(0)
   createdAt        DateTime           @default(now())
   updatedAt        DateTime           @updatedAt
   walletTransactions WalletTransaction[]
   numberOrders     NumberOrder[]
+  authTokens       AuthToken[]
+}
+
+enum AuthTokenType {
+  PASSWORD_RESET
+  EMAIL_VERIFICATION
+}
+
+model AuthToken {
+  id        String        @id @default(cuid())
+  userId    String
+  type      AuthTokenType
+  tokenHash String        @unique
+  expiresAt DateTime
+  createdAt DateTime      @default(now())
+  user      User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, type])
+}
+
+model RateLimit {
+  key     String   @id
+  count   Int
+  resetAt DateTime
 }
 
 model PlatformSettings {

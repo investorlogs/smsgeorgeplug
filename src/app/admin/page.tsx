@@ -44,7 +44,6 @@ export default function AdminPage() {
   const [markupNaira, setMarkupNaira] = useState("1000");
 
   async function loadOverview() {
-    setError("");
     try {
       const response = await fetch("/api/admin/overview", { cache: "no-store" });
       const data = await response.json();
@@ -61,7 +60,11 @@ export default function AdminPage() {
   }
 
   useEffect(() => {
-    void loadOverview();
+    async function start() {
+      await loadOverview();
+    }
+
+    void start();
   }, []);
 
   async function saveSettings(event: FormEvent<HTMLFormElement>) {
